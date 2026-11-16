@@ -144,13 +144,20 @@ def main(a):
     yhat, W = e0["yhat"][L].astype(float), e0["whitener"].astype(float)
     A, B = Yp @ W, yhat @ W
     M_expr_raw = (A ** 2).sum(1)[:, None] + (B ** 2).sum(1)[None, :] - 2 * A @ B.T
-    costs = {"expr": rescale(M_expr_raw, a.clip_pct)}
+    def tag_of(e):
+        return str(e["feature_tag"]) if "feature_tag" in e.files else ""
+    tag0 = tag_of(e0)
+    expr_key = "expr" + (f"_{tag0}" if tag0 else "")              # e.g. expr_cls_c8 - never overwrites expr
+    costs = {expr_key: rescale(M_expr_raw, a.clip_pct)}
     raw_truth = {"expr": float(M_expr_raw[np.arange(n), true_loc].mean())}
     for h in heads:
         e = exports[h]
+        t = tag_of(e)
+        base_name = h[: -len(t) - 1] if t and h.endswith("_" + t) else h
+        label = SHORT.get(base_name, "shared_" + base_name) + (f"_{t}" if t else "")
         ze = expr_head(Yp, e)
         zi = e["z_img"][L].astype(float)
-        costs[SHORT.get(h, "shared_" + h)] = rescale(1 - ze @ zi.T, a.clip_pct)
+        costs[label] = rescale(1 - ze @ zi.T, a.clip_pct)
 
     bases = {f"size+type{a.w_type:g}": rdir / f"M_size+type{a.w_type:g}_{a.costs}_seed{a.seed}.npz",
              "size": rdir / f"M_size_zscore_abs_{a.costs}_seed{a.seed}.npz"}
@@ -182,11 +189,11 @@ def main(a):
     for c, Mc in costs.items():
         np.savez(rdir / f"M_{c}_{a.costs}_seed{a.seed}.npz", M=Mc.astype(np.float32), settings=json.dumps(settings))
         for b, Mb in M_base.items():
-            if b == "size" and c == "expr" and not a.all_combos:
+            if b == "size" and c.startswith("expr") and not a.all_combos:
                 continue                                         # size + expr (no type) is not in the plan
             for w in weights:
                 M = (1 - w) * Mb + w * Mc
-                f = f"M_{b}+{c}{w:g}_{a.costs}_seed{a.seed}.npz"
+                f = f"M_{b}+{c}{'_w' if c[-1].isdigit() else ''}{w:g}_{a.costs}_seed{a.seed}.npz"
                 np.savez(rdir / f, M=(M / M.max()).astype(np.float32), settings=json.dumps({**settings, "w": w}))
                 written.append(f)
 
